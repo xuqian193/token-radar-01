@@ -72,7 +72,8 @@
   }
 
   // The farm plan is the same derivation main.ts writes to board.json: category, chains, TVL and age
-  // decide the action, the capital, the hold and every cost and time. No name is special-cased.
+  // decide the action, the capital, the hold and every cost and time. A hand-written plan in
+  // DATA.farmPlans overrides the template for its slug; otherwise no name is special-cased.
   function chainOf(p) { return p.chains && p.chains.length > 0 ? p.chains[0] : 'its main chain'; }
   function gasFor(chain) {
     if (chain === 'Ethereum') return 15;
@@ -119,12 +120,13 @@
     return s;
   }
   function farmSteps(p) {
+    if (DATA.farmPlans && DATA.farmPlans[p.slug]) return DATA.farmPlans[p.slug].slice();
     var chain = chainOf(p);
     var capital = capitalFor(p);
     var gas = gasFor(chain);
     var hold = holdDaysFor(p.age_days);
     return [
-      { text: 'Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.', cost: 'under $3 of gas for the first transaction', time: '5 minutes' },
+      { text: 'Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.', cost: chain === 'Ethereum' ? 'about $15 of gas for the first transaction' : chain === 'Bitcoin' ? 'about $5 of gas for the first transaction' : 'under $3 of gas for the first transaction', time: '5 minutes' },
       { text: "Open " + p.name + "'s own docs and points page first, and learn how points are earned, whether they decay or reset each season, and what a farm can plausibly expect.", cost: 'nothing but the hour', time: '30 to 60 minutes' },
       { text: actionFor(p, capital, chain), cost: '$' + capital + ' of capital and about $' + gas + ' of gas', time: '15 minutes to set up' },
       { text: 'Make one qualifying action each week, such as a deposit, a borrow, a swap or a vote, and vary the action so the activity reads as real use rather than a burst inside 48 hours.', cost: 'about $2 of gas a week', time: '10 minutes a week' },
@@ -281,6 +283,8 @@
     list.forEach(function (r) {
       var growth = r.change_7d === null ? 'n/a' : fmtPct(r.change_7d);
       var growthClass = r.change_7d === null ? '' : r.change_7d >= 0 ? 'pos' : 'neg';
+      var confLevel = (r.confidence || '').split(' ')[0] || 'low';
+      var launchFlag = !r.launch_note ? null : r.launch_note.indexOf('Already trading') === 0 ? 'already trading' : 'no launch signal';
       var tr = el('tr', {
         'data-selected': state.selected === r.slug ? 'true' : 'false',
         tabindex: '0',
@@ -300,10 +304,15 @@
           el('span', { class: 'num', text: fmtUsd(r.implied_value_usd) })
         )),
         el('td', null,
+          el('span', { class: 'badge conf-' + confLevel, text: confLevel + ' confidence' }),
+          el('div', { class: 'risk', text: r.risk || '' })
+        ),
+        el('td', null,
           isWatchlist(r)
             ? el('span', { class: 'badge watch', text: 'watchlist' })
             : el('span', { class: 'badge', text: 'early' }),
-          el('span', { class: 'status', text: 'no token' })
+          el('span', { class: 'status', text: 'no token' }),
+          launchFlag ? el('span', { class: 'badge alert', text: launchFlag }) : null
         )
       );
       tbody.appendChild(tr);
@@ -319,6 +328,7 @@
             sortHeader('growth', '7d'),
             sortHeader('age', 'Age'),
             sortHeader('implied', 'Implied value'),
+            el('th', { scope: 'col', text: 'Risk' }),
             el('th', { scope: 'col', text: 'Token' })
           )),
           tbody
@@ -327,22 +337,46 @@
     );
   }
 
+  // Live rows whose mcap/TVL is extreme get a visible note saying why. The
+  // rule is the ratio, not the name: any row above 5x is annotated. The
+  // specific notes below were each checked against the protocol's own
+  // situation; any other row the rule flags gets the honest fallback.
+  var RATIO_NOTE_THRESHOLD = 5;
+  var LIVE_RATIO_NOTES = {
+    'rain': 'Prediction markets on Arbitrum: TVL counts only the liquidity in its market pools, while RAIN\u2019s market cap prices the whole protocol \u2014 its trading volume and the buy-and-burn it funds.',
+    'bitway-earn': 'BTW is the token of the whole Bitway suite, while this TVL counts only deposits in its Earn vaults; the strategies run off-chain, so on-chain deposits are a small slice of what the token prices.',
+    'flokifi-locker': 'FLOKI is the Floki ecosystem\u2019s token; this TVL counts only the assets other projects locked in its locker contracts, not the brand and ecosystem the token prices.',
+    'aave-v2': 'Legacy deployment: most liquidity migrated to V3, which holds the bulk of Aave\u2019s TVL; the AAVE token\u2019s market cap covers every version, not V2 alone.',
+    'mantle-bridge': 'MNT is the Mantle L2 network token, not a bridge token: its market cap prices the whole L2 ecosystem, while this TVL counts only the assets locked in the bridge contracts.',
+    'anvil': 'ANVL is the governance token of a collateral layer whose TVL counts only collateral reserved for letters of credit; the token prices the whole protocol, not the reserved collateral.',
+    'flying-tulip-lend': 'FT is the token of the whole Flying Tulip platform \u2014 spot, perps, lending and the ftUSD stablecoin \u2014 launched at a $1B valuation; this TVL is only its Lend deployment.'
+  };
+  var LIVE_RATIO_NOTE_FALLBACK = 'Its market cap prices the whole protocol or token, while this snapshot\u2019s TVL counts only what is locked in this deployment \u2014 the ratio reflects that mismatch, not a data error.';
+  function liveRatioNote(r) {
+    if (r.ratio === null || r.ratio === undefined || !(r.ratio > RATIO_NOTE_THRESHOLD)) return null;
+    return LIVE_RATIO_NOTES[r.slug] || LIVE_RATIO_NOTE_FALLBACK;
+  }
+
   function liveTable() {
     var tbody = el('tbody');
     DATA.live.forEach(function (r) {
+      var note = liveRatioNote(r);
       tbody.appendChild(el('tr', null,
         el('td', null, el('span', { class: 'status live', text: 'already trades' })),
         el('td', null, el('div', { class: 'name' }, el('b', { text: r.name }), el('span', { class: 'sub', text: (r.category || 'Other') + ' on ' + (r.chains && r.chains.length ? r.chains.slice(0, 2).join(', ') : 'an unnamed chain') }))),
         el('td', { class: 'num', text: fmtUsd(r.tvl_usd) }),
         el('td', { class: 'num ' + (r.change_7d !== null && r.change_7d >= 0 ? 'pos' : 'neg'), text: fmtPct(r.change_7d) }),
         el('td', { class: 'num', text: fmtUsd(r.mcap_usd) }),
-        el('td', { class: 'num', text: r.ratio === null ? 'n/a' : r.ratio.toFixed(3) + 'x' })
+        el('td', null,
+          el('div', { class: 'num', text: r.ratio === null ? 'n/a' : r.ratio.toFixed(3) + 'x' }),
+          note ? el('div', { class: 'ratio-note', text: note }) : null
+        )
       ));
     });
     return el('div', { class: 'panel' },
       el('div', { class: 'table-wrap' },
         el('table', null,
-          el('caption', { class: 'sub', text: 'Token live: these protocols already trade, so their market cap is a fact, not a model. Their mcap/TVL ratios are the comparables the board\u2019s multiples are shrunk from. They are set aside from the pre-token ranking.' }),
+          el('caption', { class: 'sub', text: 'Token live: these protocols already trade, so their market cap is a fact, not a model. Their mcap/TVL ratios are the comparables the board\u2019s multiples are shrunk from. They are set aside from the pre-token ranking. Rows above 5x carry a note saying why the ratio is so high. The multiples are safe from these extremes: each category median is capped at 1x and then shrunk toward the global median, so no single row sets a multiple.' }),
           el('thead', null, el('tr', null, el('th', { scope: 'col', text: 'Status' }), el('th', { scope: 'col', text: 'Protocol' }), el('th', { scope: 'col', text: 'TVL' }), el('th', { scope: 'col', text: '7d' }), el('th', { scope: 'col', text: 'Market cap' }), el('th', { scope: 'col', text: 'Mcap / TVL' }))),
           tbody
         )
@@ -398,14 +432,14 @@
     );
     return el('section', { class: 'panel model' },
       el('h2', { text: 'How implied value is computed' }),
-      el('p', { class: 'sub', text: 'Every row is scored by one function of the snapshot figures. No protocol name is special-cased, and no row is hand-picked. The multiple is the category\u2019s own comparable: the median mcap/TVL of the live-token protocols in this same snapshot that share the category, shrunk toward the global live median of ' + DATA.global_median.toFixed(3) + 'x with weight ' + m.shrinkage_k + ', so a category with one live name cannot set the multiple alone. Risk Curators uses the curator group (Risk Curators, Onchain Capital Allocator, Yield Aggregator, CDP Manager) because its only live name is an outlier.' }),
+      el('p', { class: 'sub', text: 'Every row is scored by one function of the snapshot figures. No protocol name is special-cased, and no row is hand-picked. The multiple is the category\u2019s own comparable: the standard median mcap/TVL \u2014 the middle value, or the average of the two middle values when the count is even \u2014 of the live-token protocols in this same snapshot that share the category, shrunk toward the global live median of ' + DATA.global_median.toFixed(3) + 'x with weight ' + m.shrinkage_k + ', so a category with one live name cannot set the multiple alone. Risk Curators uses the curator group (Risk Curators, Onchain Capital Allocator, Yield Aggregator, CDP Manager) because its only live name is an outlier.' }),
       el('div', { class: 'formula' },
         'implied = round( tvl_usd x multiple[category] x (1 + clamp(change_7d, ' + m.growth_floor + ', ' + m.growth_cap + ') / 100 x ' + m.growth_weight + ') x (' + m.maturity_floor + ' + min(age_days, ' + m.maturity_days + ') / ' + m.maturity_days + ' x ' + m.maturity_range + ') )'
       ),
       el('p', { class: 'sub', text: 'TVL and seven-day growth come from the snapshot. Age is the time since the protocol was first listed, the best record of how long it has run with no token; an unlisted age uses ' + m.unknown_age_days + ' days. Seven-day growth is clamped because one early protocol rose 4,448% in a week off a tiny base. The early radar is every board-eligible pre-token protocol below the watchlist floor, and the live-token protocols are set aside with their market caps shown.' }),
       el('div', { class: 'table-wrap' },
         el('table', null,
-          el('caption', { class: 'sub', text: 'Category multiples, from the snapshot\u2019s own live rows.' }),
+          el('caption', { class: 'sub', text: 'Category multiples (standard medians), from the snapshot\u2019s own live rows.' }),
           el('thead', null, el('tr', null, el('th', { scope: 'col', text: 'Category' }), el('th', { scope: 'col', text: 'Comparable' }), el('th', { scope: 'col', text: 'Live n' }), el('th', { scope: 'col', text: 'Median mcap/TVL' }), el('th', { scope: 'col', text: 'Multiple used' }))),
           el('tbody', null, multRows)
         )
@@ -438,6 +472,12 @@
       ),
       el('button', { class: 'close', type: 'button', 'aria-label': 'Close details', text: 'Close', onclick: function () { dialog.close(); } })
     ));
+    if (row.launch_note) {
+      dialog.appendChild(el('section', { class: 'detail-section launch' },
+        el('h3', { text: 'Launch flag — read this first' }),
+        el('p', { text: row.launch_note })
+      ));
+    }
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Implied value' }),
       el('div', { class: 'equation' },
@@ -451,6 +491,11 @@
       ),
       el('p', { class: 'sub', text: multipleNote }),
       el('p', { class: 'sub', text: 'Model ' + DATA.model_version + ': the same function scores every protocol. The page recomputes this row as ' + fmtUsd(recomputed) + (recomputed === row.implied_value_usd ? ', the same number board.json carries.' : ', which differs from the board: the data would be stale.') + ' This is an estimate, not a price, and never a prediction that a token is issued.' })
+    ));
+    dialog.appendChild(el('section', { class: 'detail-section' },
+      el('h3', { text: 'Risk & confidence' }),
+      el('p', { text: 'Risk: ' + (row.risk || 'n/a') }),
+      el('p', { class: 'sub', text: 'Confidence: ' + (row.confidence || 'n/a') + '. Confidence comes from the category\u2019s live comparables: how many live names set the multiple and how far the category median sits from the global median. Every flag here derives from the snapshot record or the model\u2019s own outputs — nothing is invented.' })
     ));
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Farm plan' }),

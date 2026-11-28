@@ -110,6 +110,14 @@ tbody tr[data-selected="true"] { background: var(--accent-soft); }
   background: var(--accent-soft); color: var(--accent); border: 1px solid var(--border); white-space: nowrap;
 }
 .badge.watch { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+.badge.conf-high { background: #e6f4ea; color: var(--positive); border-color: #b7dfc2; }
+.badge.conf-med { background: var(--accent-soft); color: var(--accent); }
+.badge.conf-low { background: #fdecea; color: var(--negative); border-color: #f3c1bd; }
+.badge.alert { background: #fdecea; color: var(--negative); border-color: #f3c1bd; }
+.risk { color: var(--muted); font-size: 12px; margin-top: 4px; max-width: 340px; }
+.ratio-note { color: var(--muted); font-size: 12px; margin-top: 4px; max-width: 360px; white-space: normal; }
+.detail-section.launch { background: #fdecea; border: 1px solid #f3c1bd; border-radius: var(--radius-control); padding: var(--step-3); }
+.detail-section.launch p { margin-top: var(--step-1); }
 
 .model { margin-top: var(--step-4); padding: var(--step-5); display: grid; gap: var(--step-3); }
 .formula { font-family: var(--font-num); font-size: 13px; line-height: 1.7; color: var(--muted); overflow-wrap: anywhere; background: var(--surface-2); border-radius: var(--radius-control); padding: var(--step-3); }
